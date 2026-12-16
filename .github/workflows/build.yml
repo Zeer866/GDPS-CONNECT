@@ -24,6 +24,48 @@ jobs:
     runs-on: ${{ matrix.config.os }}
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Si subes gdps-connect.zip a la raiz del repo, aqui se descomprime
+      # y sus archivos reemplazan a los del repo antes de compilar.
+      - name: Descomprimir gdps-connect.zip
+        shell: bash
+        run: |
+          if [ -f gdps-connect.zip ]; then
+            echo "Se encontro gdps-connect.zip, descomprimiendo..."
+            rm -f src/*.cpp src/*.hpp
+            python - <<'PY'
+          import os, zipfile
+
+          z = zipfile.ZipFile("gdps-connect.zip")
+          names = [n for n in z.namelist() if not n.startswith("__MACOSX")]
+          roots = {n.split("/")[0] for n in names}
+          strip = len(roots) == 1 and any("/" in n for n in names)
+
+          for info in z.infolist():
+              n = info.filename
+              if n.startswith("__MACOSX") or n.endswith("/"):
+                  continue
+              parts = n.split("/")
+              if strip:
+                  parts = parts[1:]
+              if not parts or parts[0] == ".github":
+                  continue
+              target = os.path.join(*parts)
+              os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+              with z.open(info) as src, open(target, "wb") as dst:
+                  dst.write(src.read())
+              print("extraido:", target)
+          PY
+            echo "Archivos en src:"
+            ls src
+          else
+            echo "No hay gdps-connect.zip, se compila el codigo del repo tal cual."
+          fi
+
       - name: Build the mod
         uses: geode-sdk/build-geode-mod@main
         with:
@@ -43,3 +85,4 @@ jobs:
         with:
           name: Build Output
           path: ${{ steps.build.outputs.build-output }}
+          
