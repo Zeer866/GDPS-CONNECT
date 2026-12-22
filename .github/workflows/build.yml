@@ -85,4 +85,72 @@ jobs:
         with:
           name: Build Output
           path: ${{ steps.build.outputs.build-output }}
-          
+
+  release:
+    name: Crear release
+    runs-on: ubuntu-latest
+    needs: ["package"]
+    if: ${{ github.ref_name == github.event.repository.default_branch }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Build Output
+          path: out
+
+      - name: Crear release con el .geode
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          GEODE_FILE=$(ls out/*.geode | head -n 1)
+          echo "Archivo: $GEODE_FILE"
+
+          # La version y las notas se leen del propio .geode (que es un zip)
+          VERSION=$(python3 - "$GEODE_FILE" <<'PY'
+          import json, sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1])
+          print(json.loads(z.read("mod.json"))["version"])
+          PY
+          )
+          python3 - "$GEODE_FILE" > notas.md <<'PY'
+          import sys, zipfile
+          z = zipfile.ZipFile(sys.argv[1])
+          try:
+              text = z.read("changelog.md").decode("utf-8")
+          except KeyError:
+              text = ""
+          lines = text.splitlines()
+          out, seen = [], False
+          for line in lines:
+              if line.startswith("# "):
+                  if seen:
+                      break
+                  seen = True
+                  continue
+              out.append(line)
+          print("\n".join(out).strip() or "Nueva version de GDPS Connect.")
+          PY
+
+          echo "Version: $VERSION"
+
+          # Geode prohibe reemplazar un release ya publicado (cambia el hash)
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "::notice::El release $VERSION ya existe, no se reemplaza. Para publicar uno nuevo sube la version en mod.json."
+            echo "### Release $VERSION ya existia" >> "$GITHUB_STEP_SUMMARY"
+            echo "No se reemplazo. Sube la version en mod.json para crear uno nuevo." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh release create "$VERSION" "$GEODE_FILE" \
+            --title "GDPS Connect $VERSION" \
+            --notes-file notas.md \
+            --target "${{ github.sha }}"
+
+          LINK="https://github.com/${GITHUB_REPOSITORY}/releases/download/${VERSION}/$(basename "$GEODE_FILE")"
+          echo "Link directo para el indice de Geode: $LINK"
+          echo "### Release creado" >> "$GITHUB_STEP_SUMMARY"
+          echo "Link directo para el indice de Geode:" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`$LINK\`" >> "$GITHUB_STEP_SUMMARY"
